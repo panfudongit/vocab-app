@@ -1,6 +1,6 @@
 {
   "v": 2,
-  "updatedAt": 1797990344367,
+  "updatedAt": 1797991832373,
   "words": [
     {
       "word": "Is that A-N-A",
@@ -441,6 +441,14 @@
       "pattern": "",
       "grammar": "",
       "_u": 1797990344367
+    },
+    {
+      "word": "nice",
+      "note": "不错",
+      "meaning": "",
+      "pattern": "",
+      "grammar": "",
+      "_u": 1797991830569
     }
   ],
   "deleted": {}
