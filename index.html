@@ -297,6 +297,15 @@
     </div>
     <input type="file" id="import-file" accept=".json" style="display:none" onchange="importWords(event)">
   </div>
+
+  <div class="card">
+    <div class="card-title">云同步 <span class="count-badge">手机 / 电脑共用一份</span></div>
+    <div id="sync-status" style="font-size:13px;color:var(--sub);margin-bottom:10px">尚未同步</div>
+    <div class="btn-row" style="margin-top:0">
+      <button class="btn btn-outline btn-sm" onclick="syncNow()">☁️ 立即同步</button>
+      <button class="btn btn-outline btn-sm" onclick="setToken()">🔑 设置同步令牌</button>
+    </div>
+  </div>
 </div>
 
 <!-- ── 学习单词页 ── -->
@@ -358,12 +367,15 @@ let currentWord = null;
 let noteRevealed = false;
 let grammarRevealed = false;
 
-// ── 旧数据迁移：没有 meaning 字段的补上默认值 ──
+// ── 旧数据迁移：补全字段 ──
+let tombstones = (() => { try { return JSON.parse(localStorage.getItem('vocab_tombstones')) || {}; } catch { return {}; } })();
 let migrated = false;
-for (const w of words) {
-  if (!('meaning' in w)) { w.meaning = ''; migrated = true; }
-  if (!('pattern' in w)) { w.pattern = ''; migrated = true; }
-  if (!('grammar' in w)) { w.grammar = ''; migrated = true; }
+for (let i = 0; i < words.length; i++) {
+  const raw = words[i];
+  if (!('meaning' in raw) || !('pattern' in raw) || !('grammar' in raw) || !('_u' in raw)) {
+    words[i] = normEntry(raw);
+    migrated = true;
+  }
 }
 if (migrated) saveWords(words);
 
@@ -403,7 +415,7 @@ function addWord() {
   if (!word) { alert('请输入单词！'); return; }
   if (!note) { alert('请输入注释/例句！'); return; }
 
-  const entry = { word, note, meaning, pattern, grammar };
+  const entry = { word, note, meaning, pattern, grammar, _u: Date.now() };
   const existIdx = words.findIndex(w => w.word === word);
   if (existIdx >= 0) {
     if (!confirm(`单词「${word}」已存在，是否更新？`)) return;
@@ -412,7 +424,10 @@ function addWord() {
     words.push(entry);
   }
 
+  delete tombstones[word];
+  saveTombstones();
   saveWords(words);
+  scheduleSync();
   document.getElementById('word-input').value = '';
   document.getElementById('note-input').value = '';
   document.getElementById('meaning-input').value = '';
@@ -424,9 +439,12 @@ function addWord() {
 
 function deleteWord(index) {
   if (!confirm(`确定删除「${words[index].word}」吗？`)) return;
+  tombstones[words[index].word] = Date.now();
+  saveTombstones();
   words.splice(index, 1);
   saveWords(words);
   renderWordList();
+  scheduleSync();
 }
 
 function renderWordList() {
@@ -589,7 +607,7 @@ function esc(s) {
 // ── 导入导出 ──
 function exportWords() {
   if (words.length === 0) { alert('没有单词可导出！'); return; }
-  const json = JSON.stringify(words, null, 2);
+  const json = JSON.stringify(words.map(w => ({ word: w.word, note: w.note, meaning: w.meaning || '', pattern: w.pattern || '', grammar: w.grammar || '' })), null, 2);
   const blob = new Blob([json], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
@@ -603,22 +621,19 @@ function importWords(e) {
   const reader = new FileReader();
   reader.onload = function(ev) {
     try {
-      const data = JSON.parse(ev.target.result);
-      if (!Array.isArray(data)) throw new Error('格式错误');
-      // 补全旧格式
-      for (const w of data) {
-        if (!('meaning' in w)) w.meaning = '';
-        if (!('pattern' in w)) w.pattern = '';
-        if (!('grammar' in w)) w.grammar = '';
-      }
+      const rawData = JSON.parse(ev.target.result);
+      const data = (Array.isArray(rawData) ? rawData : (Array.isArray(rawData.words) ? rawData.words : null));
+      if (!data) throw new Error('格式错误');
+      const now = Date.now();
+      const items = data.filter(w => w && w.word).map(w => ({ ...normEntry(w), _u: now }));
+      for (const item of items) delete tombstones[item.word];
       const mode = confirm('点击「确定」覆盖现有单词，点击「取消」合并（去重追加）');
       if (mode) {
-        words = data;
+        words = items;
       } else {
         const existWords = new Set(words.map(w => w.word));
-        for (const item of data) {
+        for (const item of items) {
           if (existWords.has(item.word)) {
-            // 更新已存在的
             const idx = words.findIndex(w => w.word === item.word);
             if (idx >= 0) words[idx] = item;
           } else {
@@ -627,9 +642,11 @@ function importWords(e) {
           }
         }
       }
+      saveTombstones();
       saveWords(words);
       renderWordList();
-      alert(`成功${mode ? '导入' : '合并'} ${data.length} 个单词！`);
+      scheduleSync();
+      alert(`成功${mode ? '导入' : '合并'} ${items.length} 个单词！`);
     } catch {
       alert('文件格式错误，请选择 vocab_data.json 文件');
     }
@@ -638,8 +655,197 @@ function importWords(e) {
   e.target.value = '';
 }
 
+// ── 云同步：GitHub 仓库中的 vocab_data.json ──
+const GH_REPO = 'panfudongit/vocab-app';
+const GH_FILE = 'vocab_data.json';
+const GH_BRANCH = 'main';
+const TOKEN_KEY = 'vocab_gh_token';
+let syncing = false;
+let syncTimer = null;
+
+function normEntry(w) {
+  return {
+    word: String(w.word || '').trim(),
+    note: w.note || '',
+    meaning: w.meaning || '',
+    pattern: w.pattern || '',
+    grammar: w.grammar || '',
+    _u: Number(w._u) || 0,
+  };
+}
+
+function saveTombstones() {
+  localStorage.setItem('vocab_tombstones', JSON.stringify(tombstones));
+}
+function getToken() { return localStorage.getItem(TOKEN_KEY) || ''; }
+
+function setSyncStatus(msg) {
+  const el = document.getElementById('sync-status');
+  if (el) el.textContent = msg;
+}
+
+function scheduleSync() {
+  clearTimeout(syncTimer);
+  syncTimer = setTimeout(syncNow, 1200);
+}
+
+function setToken() {
+  const cur = getToken();
+  const v = prompt(cur
+    ? '已设置令牌。粘贴新令牌覆盖，留空则清除：'
+    : '粘贴 GitHub 令牌（Fine-grained token，对该仓库有 Contents 读写权限）：', '');
+  if (v === null) return;
+  const t = v.trim();
+  if (!t) {
+    localStorage.removeItem(TOKEN_KEY);
+    setSyncStatus('已清除令牌：只能拉取，改动仅保存在本机');
+    return;
+  }
+  localStorage.setItem(TOKEN_KEY, t);
+  syncNow();
+}
+
+function mergeStates(lw, ld, rw, rd) {
+  const entries = new Map();
+  for (const w of [...rw, ...lw]) {
+    const e = normEntry(w);
+    if (!e.word) continue;
+    const cur = entries.get(e.word);
+    if (!cur || e._u > cur._u) entries.set(e.word, e);
+  }
+  const dels = {};
+  for (const src of [rd, ld]) {
+    for (const k in src) {
+      const t = Number(src[k]) || 0;
+      if (t > (dels[k] || 0)) dels[k] = t;
+    }
+  }
+  const outWords = [];
+  const outDel = {};
+  for (const e of entries.values()) {
+    if ((dels[e.word] || 0) > e._u) outDel[e.word] = dels[e.word];
+    else outWords.push(e);
+  }
+  return { words: outWords, deleted: outDel };
+}
+
+function parseRemote(obj) {
+  if (Array.isArray(obj)) return { words: obj.map(normEntry), deleted: {} };
+  const words = obj && Array.isArray(obj.words) ? obj.words.map(normEntry) : [];
+  const deleted = {};
+  if (obj && obj.deleted && typeof obj.deleted === 'object') {
+    for (const k in obj.deleted) deleted[k] = Number(obj.deleted[k]) || 0;
+  }
+  return { words, deleted };
+}
+
+function sortObj(o) {
+  const r = {};
+  for (const k of Object.keys(o).sort()) r[k] = o[k];
+  return r;
+}
+
+function b64enc(s) {
+  const bytes = new TextEncoder().encode(s);
+  let bin = '';
+  for (const b of bytes) bin += String.fromCharCode(b);
+  return btoa(bin);
+}
+function b64dec(b64) {
+  const bin = atob(String(b64 || '').replace(/\s/g, ''));
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return new TextDecoder().decode(bytes);
+}
+
+function ghHeaders() {
+  const h = { 'Accept': 'application/vnd.github+json' };
+  const t = getToken();
+  if (t) h['Authorization'] = 'Bearer ' + t;
+  return h;
+}
+
+async function remoteGet() {
+  const url = `https://api.github.com/repos/${GH_REPO}/contents/${GH_FILE}?ref=${GH_BRANCH}&t=${Date.now()}`;
+  try {
+    const res = await fetch(url, { headers: ghHeaders(), cache: 'no-store' });
+    if (res.status === 404) return { data: null, sha: null };
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const json = await res.json();
+    return { data: JSON.parse(b64dec(json.content)), sha: json.sha };
+  } catch (e) {
+    const res2 = await fetch(`${GH_FILE}?t=${Date.now()}`, { cache: 'no-store' });
+    if (!res2.ok) throw e;
+    return { data: await res2.json(), sha: null };
+  }
+}
+
+async function remotePut(file, sha) {
+  const body = {
+    message: 'Sync vocab data',
+    content: b64enc(JSON.stringify(file, null, 2)),
+    branch: GH_BRANCH,
+  };
+  if (sha) body.sha = sha;
+  const res = await fetch(`https://api.github.com/repos/${GH_REPO}/contents/${GH_FILE}`, {
+    method: 'PUT',
+    headers: { ...ghHeaders(), 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  return res;
+}
+
+async function syncNow() {
+  if (syncing) return;
+  syncing = true;
+  setSyncStatus('☁️ 同步中…');
+  try {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const { data, sha } = await remoteGet();
+      const remote = parseRemote(data);
+      const merged = mergeStates(words, tombstones, remote.words, remote.deleted);
+      words = merged.words;
+      tombstones = merged.deleted;
+      saveWords(words);
+      saveTombstones();
+      renderWordList();
+
+      const same = data &&
+        JSON.stringify(merged.words) === JSON.stringify(remote.words) &&
+        JSON.stringify(sortObj(merged.deleted)) === JSON.stringify(sortObj(remote.deleted));
+      if (same) {
+        setSyncStatus(`✅ 已同步 ${words.length} 个单词（${new Date().toLocaleTimeString()}）`);
+        syncing = false;
+        return;
+      }
+      if (!getToken()) {
+        setSyncStatus(`📱 本机 ${words.length} 个单词（未设令牌，改动仅保存在本机）`);
+        syncing = false;
+        return;
+      }
+      const payload = { v: 2, updatedAt: Date.now(), words: merged.words, deleted: merged.deleted };
+      const res = await remotePut(payload, sha);
+      if (res.ok) {
+        setSyncStatus(`✅ 已同步 ${words.length} 个单词（${new Date().toLocaleTimeString()}）`);
+        syncing = false;
+        return;
+      }
+      if (res.status !== 409 && res.status !== 422) {
+        throw new Error(res.status === 401 || res.status === 403 ? '令牌无效或无权限' : 'HTTP ' + res.status);
+      }
+    }
+    setSyncStatus('⚠️ 同步冲突，请稍后点「立即同步」重试');
+  } catch (e) {
+    setSyncStatus(`⚠️ 同步失败（已用本机数据）：${e.message || e}`);
+  }
+  syncing = false;
+}
+
 // ── 初始渲染 ──
 renderWordList();
+syncNow();
+window.addEventListener('online', syncNow);
+document.addEventListener('visibilitychange', function () { if (!document.hidden) syncNow(); });
 
 // ── 键盘 ──
 document.getElementById('word-input').addEventListener('keydown', function(e) {
