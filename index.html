@@ -1,0 +1,662 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="单词助手">
+<title>单词记忆助手</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="icon" type="image/png" href="icon-192.png">
+<meta name="theme-color" content="#f5f5f7">
+<style>
+  :root {
+    --bg: #f5f5f7;
+    --card: #ffffff;
+    --text: #1d1d1f;
+    --sub: #86868b;
+    --accent: #007aff;
+    --accent2: #5856d6;
+    --danger: #ff3b30;
+    --border: #e5e5ea;
+    --radius: 14px;
+    --shadow: 0 2px 12px rgba(0,0,0,0.06);
+  }
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "PingFang SC", "Helvetica Neue", sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    min-height: 100vh;
+    -webkit-tap-highlight-color: transparent;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* ── 顶部导航 ── */
+  .header {
+    background: var(--card);
+    padding: 12px 16px;
+    padding-top: max(12px, env(safe-area-inset-top));
+    display: flex;
+    gap: 8px;
+    border-bottom: 1px solid var(--border);
+    position: sticky;
+    top: 0;
+    z-index: 10;
+  }
+  .tab-btn {
+    flex: 1;
+    padding: 10px;
+    border: none;
+    border-radius: 10px;
+    font-size: 15px;
+    font-weight: 500;
+    cursor: pointer;
+    background: transparent;
+    color: var(--sub);
+    transition: all 0.2s;
+  }
+  .tab-btn.active { background: var(--accent); color: #fff; }
+
+  /* ── 页面容器 ── */
+  .page { display: none; padding: 16px; padding-bottom: max(16px, env(safe-area-inset-bottom)); }
+  .page.active { display: block; }
+
+  /* ── 卡片 ── */
+  .card {
+    background: var(--card);
+    border-radius: var(--radius);
+    padding: 16px;
+    box-shadow: var(--shadow);
+    margin-bottom: 12px;
+  }
+  .card-title {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--sub);
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    margin-bottom: 12px;
+  }
+
+  /* ── 表单 ── */
+  .input-group { margin-bottom: 10px; }
+  .input-group label {
+    display: block;
+    font-size: 13px;
+    color: var(--sub);
+    margin-bottom: 4px;
+  }
+  .input-group input, .input-group textarea {
+    width: 100%;
+    padding: 12px 14px;
+    border: 1.5px solid var(--border);
+    border-radius: 10px;
+    font-size: 16px;
+    font-family: inherit;
+    outline: none;
+    transition: border-color 0.2s;
+    background: var(--bg);
+    resize: vertical;
+  }
+  .input-group textarea { min-height: 60px; }
+  .input-group input:focus, .input-group textarea:focus { border-color: var(--accent); }
+
+  .btn {
+    padding: 12px 20px;
+    border: none;
+    border-radius: 10px;
+    font-size: 15px;
+    font-weight: 600;
+    cursor: pointer;
+    font-family: inherit;
+    transition: all 0.15s;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+  }
+  .btn:active { transform: scale(0.97); opacity: 0.85; }
+  .btn-primary { background: var(--accent); color: #fff; width: 100%; }
+  .btn-outline { background: transparent; color: var(--accent); border: 1.5px solid var(--accent); }
+  .btn-sm { padding: 6px 12px; font-size: 13px; }
+  .btn-row { display: flex; gap: 8px; margin-top: 10px; }
+
+  /* ── 单词列表 ── */
+  .word-list {
+    list-style: none;
+    max-height: 260px;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+  .word-list li {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 10px 0;
+    border-bottom: 1px solid var(--border);
+    font-size: 15px;
+  }
+  .word-list li:last-child { border-bottom: none; }
+  .word-list .word-main { font-weight: 600; }
+  .word-list .word-sub { font-size: 13px; color: var(--sub); margin-left: 6px; }
+  .word-list .del-btn {
+    background: none;
+    border: none;
+    color: var(--danger);
+    font-size: 13px;
+    cursor: pointer;
+    padding: 6px 10px;
+    border-radius: 6px;
+    flex-shrink: 0;
+  }
+  .word-list .del-btn:active { background: rgba(255,59,48,0.1); }
+  .empty-hint { text-align: center; color: var(--sub); padding: 30px 0; font-size: 15px; }
+  .count-badge { font-size: 12px; color: var(--sub); font-weight: 400; }
+
+  /* ── 学习页 ── */
+  .learn-card { text-align: center; padding: 24px 16px; }
+  .progress-text { font-size: 13px; color: var(--sub); margin-bottom: 12px; }
+  .big-word {
+    font-size: 36px;
+    font-weight: 700;
+    letter-spacing: 1px;
+    padding: 16px 0;
+    word-break: break-all;
+  }
+
+  /* 注释区域 */
+  .reveal-section {
+    margin: 8px 0;
+    padding: 14px 16px;
+    border-radius: 12px;
+    background: #f8f8fa;
+    text-align: left;
+    transition: all 0.3s;
+    min-height: 20px;
+  }
+  .reveal-section.hidden-state {
+    opacity: 0.25;
+    filter: blur(3px);
+    user-select: none;
+  }
+  .reveal-section .note-sentence {
+    font-size: 18px;
+    color: var(--text);
+    line-height: 1.5;
+  }
+  .reveal-section .label {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--accent2);
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    margin-bottom: 2px;
+  }
+  .reveal-section .meaning {
+    font-size: 17px;
+    color: var(--text);
+    margin-bottom: 10px;
+  }
+  .reveal-section .info-row {
+    display: flex;
+    gap: 16px;
+    flex-wrap: wrap;
+    font-size: 14px;
+  }
+  .reveal-section .info-item { flex: 1; min-width: 100px; }
+  .reveal-section .info-value {
+    color: var(--text);
+    background: #fff;
+    padding: 8px 10px;
+    border-radius: 8px;
+    margin-top: 2px;
+  }
+
+  .learn-actions {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin-top: 16px;
+  }
+  .learn-row { display: flex; gap: 10px; }
+  .learn-row .btn { flex: 1; }
+  .btn-reveal { background: transparent; color: var(--accent2); border: 1.5px solid var(--accent2); }
+  .btn-reveal:disabled { opacity: 0.4; }
+  .btn-know { background: #34c759; color: #fff; }
+  .btn-know:disabled { background: #a5e8b7; }
+
+  /* ── 表单折叠 ── */
+  .toggle-extra {
+    display: block;
+    width: 100%;
+    background: none;
+    border: none;
+    color: var(--accent);
+    font-size: 13px;
+    padding: 6px 0;
+    cursor: pointer;
+    font-family: inherit;
+    text-align: center;
+    margin-top: 4px;
+  }
+  .extra-fields { display: none; }
+  .extra-fields.open { display: block; }
+</style>
+</head>
+<body>
+
+<!-- 顶部导航 -->
+<div class="header">
+  <button class="tab-btn active" onclick="switchTab('add')">📝 添加</button>
+  <button class="tab-btn" onclick="switchTab('learn')">📖 学习</button>
+</div>
+
+<!-- ── 添加单词页 ── -->
+<div class="page active" id="page-add">
+  <div class="card">
+    <div class="card-title">添加新单词</div>
+    <div class="input-group">
+      <label>单词</label>
+      <input id="word-input" type="text" placeholder="输入单词…" autocomplete="off">
+    </div>
+    <div class="input-group">
+      <label>注释 / 例句</label>
+      <textarea id="note-input" placeholder="例如：I want to improve my English skills."></textarea>
+    </div>
+
+    <!-- 更多字段（折叠） -->
+    <button class="toggle-extra" onclick="toggleExtra()" id="toggle-extra-btn">＋ 添加语法说明（意思、句型、语法）</button>
+    <div class="extra-fields" id="extra-fields">
+      <div class="input-group">
+        <label>意思</label>
+        <input id="meaning-input" type="text" placeholder="例如：我想提高英语能力。" autocomplete="off">
+      </div>
+      <div class="input-group">
+        <label>句型</label>
+        <input id="pattern-input" type="text" placeholder="例如：want to + 动词" autocomplete="off">
+      </div>
+      <div class="input-group">
+        <label>语法</label>
+        <input id="grammar-input" type="text" placeholder="例如：to 后面接动词原形" autocomplete="off">
+      </div>
+    </div>
+
+    <button class="btn btn-primary" onclick="addWord()">➕ 添加</button>
+  </div>
+
+  <div class="card">
+    <div class="card-title">已添加单词 <span class="count-badge" id="word-count"></span></div>
+    <ul class="word-list" id="word-list"></ul>
+    <div class="empty-hint" id="empty-hint" style="display:none">还没有单词，快去添加吧 ✍️</div>
+    <div class="btn-row" style="margin-top:12px">
+      <button class="btn btn-outline btn-sm" onclick="exportWords()">📤 导出</button>
+      <button class="btn btn-outline btn-sm" onclick="document.getElementById('import-file').click()">📥 导入</button>
+    </div>
+    <input type="file" id="import-file" accept=".json" style="display:none" onchange="importWords(event)">
+  </div>
+</div>
+
+<!-- ── 学习单词页 ── -->
+<div class="page" id="page-learn">
+  <div class="card learn-card">
+    <div class="progress-text" id="progress-text"></div>
+    <div class="big-word" id="learn-word">点击下方开始</div>
+
+    <!-- 注释区域 -->
+    <div class="reveal-section hidden-state" id="note-section">
+      <div class="note-sentence" id="learn-note"></div>
+    </div>
+
+    <!-- 语法详情区域 -->
+    <div class="reveal-section hidden-state" id="grammar-section">
+      <div class="meaning" id="learn-meaning"></div>
+      <div class="info-row">
+        <div class="info-item" id="pattern-item" style="display:none">
+          <div class="label">句型</div>
+          <div class="info-value" id="learn-pattern"></div>
+        </div>
+        <div class="info-item" id="grammar-item" style="display:none">
+          <div class="label">语法</div>
+          <div class="info-value" id="learn-grammar"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="learn-actions">
+      <div class="learn-row">
+        <button class="btn btn-reveal" id="btn-note" onclick="revealNote()">👁 显示注释</button>
+        <button class="btn btn-reveal" id="btn-grammar" onclick="revealGrammar()">📖 显示语法</button>
+      </div>
+      <div class="learn-row">
+        <button class="btn btn-know" id="btn-know" onclick="markKnown()">✅ 认识</button>
+        <button class="btn btn-outline" id="btn-next" onclick="nextWord()">⏭ 下一个</button>
+      </div>
+      <button class="btn btn-outline" id="btn-reset" onclick="resetLearn()">🔄 重新开始</button>
+    </div>
+  </div>
+</div>
+
+<script>
+// ── 数据层 ──
+const STORAGE_KEY = 'vocab_words';
+
+function loadWords() {
+  try { return JSON.parse(localStorage.getItem(STORAGE_KEY)) || []; }
+  catch { return []; }
+}
+function saveWords(words) {
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(words));
+}
+
+let words = loadWords();
+let learnPool = [];
+let seenWords = new Set();
+let currentWord = null;
+let noteRevealed = false;
+let grammarRevealed = false;
+
+// ── 旧数据迁移：没有 meaning 字段的补上默认值 ──
+let migrated = false;
+for (const w of words) {
+  if (!('meaning' in w)) { w.meaning = ''; migrated = true; }
+  if (!('pattern' in w)) { w.pattern = ''; migrated = true; }
+  if (!('grammar' in w)) { w.grammar = ''; migrated = true; }
+}
+if (migrated) saveWords(words);
+
+// ── 页面切换 ──
+function switchTab(tab) {
+  document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+  document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
+  if (tab === 'add') {
+    document.querySelectorAll('.tab-btn')[0].classList.add('active');
+    document.getElementById('page-add').classList.add('active');
+    renderWordList();
+  } else {
+    document.querySelectorAll('.tab-btn')[1].classList.add('active');
+    document.getElementById('page-learn').classList.add('active');
+    updateLearnUI();
+  }
+}
+
+// ── 折叠 ──
+function toggleExtra() {
+  const el = document.getElementById('extra-fields');
+  const btn = document.getElementById('toggle-extra-btn');
+  el.classList.toggle('open');
+  btn.textContent = el.classList.contains('open')
+    ? '－ 收起语法说明'
+    : '＋ 添加语法说明（意思、句型、语法）';
+}
+
+// ── 添加页 ──
+function addWord() {
+  const word = document.getElementById('word-input').value.trim();
+  const note = document.getElementById('note-input').value.trim();
+  const meaning = document.getElementById('meaning-input').value.trim();
+  const pattern = document.getElementById('pattern-input').value.trim();
+  const grammar = document.getElementById('grammar-input').value.trim();
+
+  if (!word) { alert('请输入单词！'); return; }
+  if (!note) { alert('请输入注释/例句！'); return; }
+
+  const entry = { word, note, meaning, pattern, grammar };
+  const existIdx = words.findIndex(w => w.word === word);
+  if (existIdx >= 0) {
+    if (!confirm(`单词「${word}」已存在，是否更新？`)) return;
+    words[existIdx] = entry;
+  } else {
+    words.push(entry);
+  }
+
+  saveWords(words);
+  document.getElementById('word-input').value = '';
+  document.getElementById('note-input').value = '';
+  document.getElementById('meaning-input').value = '';
+  document.getElementById('pattern-input').value = '';
+  document.getElementById('grammar-input').value = '';
+  document.getElementById('word-input').focus();
+  renderWordList();
+}
+
+function deleteWord(index) {
+  if (!confirm(`确定删除「${words[index].word}」吗？`)) return;
+  words.splice(index, 1);
+  saveWords(words);
+  renderWordList();
+}
+
+function renderWordList() {
+  const list = document.getElementById('word-list');
+  const hint = document.getElementById('empty-hint');
+  const count = document.getElementById('word-count');
+  count.textContent = words.length > 0 ? `(共 ${words.length} 个，随机显示 ${Math.min(10, words.length)} 个)` : '';
+  list.innerHTML = '';
+
+  if (words.length === 0) { hint.style.display = 'block'; return; }
+  hint.style.display = 'none';
+
+  // 随机选取最多 10 个
+  const indices = [...Array(words.length).keys()];
+  for (let i = indices.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [indices[i], indices[j]] = [indices[j], indices[i]];
+  }
+  const shown = indices.slice(0, 10);
+
+  shown.forEach(origIdx => {
+    const w = words[origIdx];
+    const li = document.createElement('li');
+    let sub = esc(w.meaning || w.note);
+    if (sub.length > 20) sub = sub.slice(0, 20) + '…';
+    li.innerHTML = `<span><span class="word-main">${esc(w.word)}</span><span class="word-sub">${sub}</span></span>
+      <button class="del-btn" onclick="deleteWord(${origIdx})">删除</button>`;
+    list.appendChild(li);
+  });
+}
+
+// ── 学习页 ──
+function updateLearnUI() {
+  const wordEl = document.getElementById('learn-word');
+  const noteSection = document.getElementById('note-section');
+  const grammarSection = document.getElementById('grammar-section');
+  const progress = document.getElementById('progress-text');
+  const btnNote = document.getElementById('btn-note');
+  const btnGrammar = document.getElementById('btn-grammar');
+  const btnKnow = document.getElementById('btn-know');
+  const btnNext = document.getElementById('btn-next');
+
+  if (!currentWord) {
+    wordEl.textContent = '点击下方开始';
+    document.getElementById('learn-note').textContent = '';
+    document.getElementById('learn-meaning').textContent = '';
+    document.getElementById('learn-pattern').textContent = '';
+    document.getElementById('learn-grammar').textContent = '';
+    noteSection.classList.add('hidden-state');
+    grammarSection.classList.add('hidden-state');
+    progress.textContent = '';
+    btnNote.disabled = true;
+    btnGrammar.disabled = true;
+    btnKnow.disabled = true;
+    btnNext.disabled = true;
+  } else {
+    wordEl.textContent = currentWord.word;
+
+    // 注释区域
+    if (noteRevealed) {
+      document.getElementById('learn-note').textContent = currentWord.note;
+      noteSection.classList.remove('hidden-state');
+    } else {
+      document.getElementById('learn-note').textContent = currentWord.note;
+      noteSection.classList.add('hidden-state');
+    }
+
+    // 语法区域
+    if (grammarRevealed) {
+      document.getElementById('learn-meaning').textContent = currentWord.meaning || '';
+      document.getElementById('learn-pattern').textContent = currentWord.pattern || '';
+      document.getElementById('learn-grammar').textContent = currentWord.grammar || '';
+      document.getElementById('pattern-item').style.display = currentWord.pattern ? 'block' : 'none';
+      document.getElementById('grammar-item').style.display = currentWord.grammar ? 'block' : 'none';
+      grammarSection.classList.remove('hidden-state');
+    } else {
+      document.getElementById('learn-meaning').textContent = currentWord.meaning || '';
+      document.getElementById('learn-pattern').textContent = currentWord.pattern || '';
+      document.getElementById('learn-grammar').textContent = currentWord.grammar || '';
+      grammarSection.classList.add('hidden-state');
+    }
+
+    const learned = words.length - learnPool.length;
+    progress.textContent = `📊 已掌握 ${learned}/${words.length}  |  待复习 ${learnPool.length}`;
+    btnNote.disabled = noteRevealed;
+    btnGrammar.disabled = grammarRevealed;
+    btnKnow.disabled = !noteRevealed;
+    btnNext.disabled = false;
+  }
+}
+
+function resetLearn() {
+  if (words.length === 0) {
+    alert('请先添加一些单词！');
+    switchTab('add');
+    return;
+  }
+  learnPool = words.slice();
+  seenWords = new Set();
+  currentWord = null;
+  noteRevealed = false;
+  grammarRevealed = false;
+  pickWord();
+}
+
+function pickWord() {
+  if (learnPool.length === 0) {
+    currentWord = null;
+    noteRevealed = false;
+    grammarRevealed = false;
+    document.getElementById('learn-word').textContent = '🎉 本轮完成！';
+    document.getElementById('note-section').classList.add('hidden-state');
+    document.getElementById('grammar-section').classList.add('hidden-state');
+    document.getElementById('progress-text').textContent = `已掌握 ${words.length}/${words.length} 个单词`;
+    document.getElementById('btn-note').disabled = true;
+    document.getElementById('btn-grammar').disabled = true;
+    document.getElementById('btn-know').disabled = true;
+    document.getElementById('btn-next').disabled = true;
+    return;
+  }
+
+  let fresh = learnPool.filter(w => !seenWords.has(w.word));
+  if (fresh.length === 0) { seenWords = new Set(); fresh = learnPool; }
+
+  currentWord = fresh[Math.floor(Math.random() * fresh.length)];
+  seenWords.add(currentWord.word);
+  noteRevealed = false;
+  grammarRevealed = false;
+  updateLearnUI();
+}
+
+function revealNote() {
+  if (currentWord) { noteRevealed = true; updateLearnUI(); }
+}
+function revealGrammar() {
+  if (currentWord) { grammarRevealed = true; updateLearnUI(); }
+}
+
+function markKnown() {
+  if (currentWord && noteRevealed) {
+    learnPool = learnPool.filter(w => w.word !== currentWord.word);
+    seenWords.delete(currentWord.word);
+    noteRevealed = false;
+    grammarRevealed = false;
+    pickWord();
+  }
+}
+
+function nextWord() {
+  if (currentWord) { noteRevealed = false; grammarRevealed = false; pickWord(); }
+}
+
+// ── 工具 ──
+function esc(s) {
+  const el = document.createElement('span');
+  el.textContent = s;
+  return el.innerHTML;
+}
+
+// ── 导入导出 ──
+function exportWords() {
+  if (words.length === 0) { alert('没有单词可导出！'); return; }
+  const json = JSON.stringify(words, null, 2);
+  const blob = new Blob([json], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = 'vocab_data.json'; a.click();
+  URL.revokeObjectURL(url);
+}
+
+function importWords(e) {
+  const file = e.target.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = function(ev) {
+    try {
+      const data = JSON.parse(ev.target.result);
+      if (!Array.isArray(data)) throw new Error('格式错误');
+      // 补全旧格式
+      for (const w of data) {
+        if (!('meaning' in w)) w.meaning = '';
+        if (!('pattern' in w)) w.pattern = '';
+        if (!('grammar' in w)) w.grammar = '';
+      }
+      const mode = confirm('点击「确定」覆盖现有单词，点击「取消」合并（去重追加）');
+      if (mode) {
+        words = data;
+      } else {
+        const existWords = new Set(words.map(w => w.word));
+        for (const item of data) {
+          if (existWords.has(item.word)) {
+            // 更新已存在的
+            const idx = words.findIndex(w => w.word === item.word);
+            if (idx >= 0) words[idx] = item;
+          } else {
+            words.push(item);
+            existWords.add(item.word);
+          }
+        }
+      }
+      saveWords(words);
+      renderWordList();
+      alert(`成功${mode ? '导入' : '合并'} ${data.length} 个单词！`);
+    } catch {
+      alert('文件格式错误，请选择 vocab_data.json 文件');
+    }
+  };
+  reader.readAsText(file);
+  e.target.value = '';
+}
+
+// ── 初始渲染 ──
+renderWordList();
+
+// ── 键盘 ──
+document.getElementById('word-input').addEventListener('keydown', function(e) {
+  if (e.key === 'Enter') { e.preventDefault(); document.getElementById('note-input').focus(); }
+});
+document.getElementById('note-input').addEventListener('keydown', function(e) {
+  if (e.key === 'Enter' && e.ctrlKey) { e.preventDefault(); addWord(); }
+});
+</script>
+
+<!-- PWA：注册 Service Worker，实现离线缓存（浏览器仅在 HTTPS / localhost 等安全环境启用） -->
+<script>
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', function () {
+    navigator.serviceWorker.register('sw.js').catch(function () {});
+  });
+}
+</script>
+</body>
+</html>
