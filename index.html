@@ -57,6 +57,7 @@
     background: transparent;
     color: var(--sub);
     transition: all 0.2s;
+    white-space: nowrap;
   }
   .tab-btn.active { background: var(--accent); color: #fff; }
 
@@ -252,6 +253,7 @@
 <div class="header">
   <button class="tab-btn active" onclick="switchTab('add')">📝 添加</button>
   <button class="tab-btn" onclick="switchTab('learn')">📖 学习</button>
+  <button class="tab-btn" onclick="switchTab('notes')">📒 笔记</button>
 </div>
 
 <!-- ── 添加单词页 ── -->
@@ -348,9 +350,74 @@
   </div>
 </div>
 
+<!-- ── 笔记管理页 ── -->
+<div class="page" id="page-notes">
+  <div class="card">
+    <div class="card-title">添加新笔记</div>
+    <div class="input-group">
+      <label>标题</label>
+      <input id="note-title-input" type="text" placeholder="输入标题…" autocomplete="off">
+    </div>
+    <div class="input-group">
+      <label>内容</label>
+      <textarea id="note-content-input" placeholder="输入笔记内容…" style="min-height:120px"></textarea>
+    </div>
+    <button class="btn btn-primary" onclick="addNote()">➕ 添加</button>
+  </div>
+
+  <div class="card">
+    <div class="card-title">笔记列表 <span class="count-badge" id="notes-count"></span></div>
+    <div class="progress-text" id="notes-progress"></div>
+    <ul class="word-list" id="notes-list"></ul>
+    <div class="empty-hint" id="notes-empty-hint" style="display:none">还没有笔记，快去添加吧 ✍️</div>
+  </div>
+
+  <div class="card">
+    <div class="card-title">云同步 <span class="count-badge">手机 / 电脑共用一份</span></div>
+    <div id="notes-sync-status" style="font-size:13px;color:var(--sub);margin-bottom:10px">尚未同步</div>
+    <div class="btn-row" style="margin-top:0">
+      <button class="btn btn-outline btn-sm" onclick="syncNowNotes()">☁️ 立即同步</button>
+      <button class="btn btn-outline btn-sm" onclick="setToken()">🔑 设置同步令牌</button>
+    </div>
+  </div>
+</div>
+
+<!-- ── 笔记详情 / 学习页 ── -->
+<div class="page" id="page-notedetail">
+  <div class="card">
+    <button class="toggle-extra" style="text-align:left;margin:0 0 8px" onclick="closeNoteDetail()">← 返回笔记列表</button>
+    <div id="note-detail-view">
+      <div class="big-word" id="detail-title" style="font-size:24px;padding:8px 0;text-align:left"></div>
+      <div class="reveal-section" style="min-height:80px">
+        <div class="note-sentence" id="detail-content" style="white-space:pre-wrap;font-size:16px"></div>
+      </div>
+      <div class="learn-row" style="margin-top:16px">
+        <button class="btn btn-outline" id="detail-edit-btn" onclick="startEditNote()">✏️ 修改</button>
+        <button class="btn btn-outline" id="detail-done-btn" onclick="toggleDetailDone()">○ 未学</button>
+      </div>
+    </div>
+    <div id="note-detail-edit" style="display:none">
+      <div class="input-group">
+        <label>标题</label>
+        <input id="detail-title-input" type="text" autocomplete="off">
+      </div>
+      <div class="input-group">
+        <label>内容</label>
+        <textarea id="detail-content-input" style="min-height:180px"></textarea>
+      </div>
+      <div class="learn-row">
+        <button class="btn btn-primary" style="flex:1" onclick="saveNoteEdit()">💾 保存</button>
+        <button class="btn btn-outline" style="flex:1" onclick="cancelNoteEdit()">取消</button>
+      </div>
+    </div>
+  </div>
+</div>
+
 <script>
 // ── 数据层 ──
 const STORAGE_KEY = 'vocab_words';
+let lastTs = 0;
+function nowTs() { lastTs = Math.max(Date.now(), lastTs + 1); return lastTs; }
 
 function loadWords() {
   try { return JSON.parse(localStorage.getItem(STORAGE_KEY)) || []; }
@@ -380,18 +447,17 @@ for (let i = 0; i < words.length; i++) {
 if (migrated) saveWords(words);
 
 // ── 页面切换 ──
+const TAB_ORDER = ['add', 'learn', 'notes'];
 function switchTab(tab) {
-  document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+  detailTitle = null;
+  detailEditing = false;
+  document.querySelectorAll('.tab-btn').forEach((b, i) => b.classList.toggle('active', TAB_ORDER[i] === tab));
   document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
-  if (tab === 'add') {
-    document.querySelectorAll('.tab-btn')[0].classList.add('active');
-    document.getElementById('page-add').classList.add('active');
-    renderWordList();
-  } else {
-    document.querySelectorAll('.tab-btn')[1].classList.add('active');
-    document.getElementById('page-learn').classList.add('active');
-    updateLearnUI();
-  }
+  const page = document.getElementById('page-' + tab);
+  if (page) page.classList.add('active');
+  if (tab === 'add') renderWordList();
+  else if (tab === 'learn') updateLearnUI();
+  else if (tab === 'notes') renderNoteList();
 }
 
 // ── 折叠 ──
@@ -415,7 +481,7 @@ function addWord() {
   if (!word) { alert('请输入单词！'); return; }
   if (!note) { alert('请输入注释/例句！'); return; }
 
-  const entry = { word, note, meaning, pattern, grammar, _u: Date.now() };
+  const entry = { word, note, meaning, pattern, grammar, _u: nowTs() };
   const existIdx = words.findIndex(w => w.word === word);
   if (existIdx >= 0) {
     if (!confirm(`单词「${word}」已存在，是否更新？`)) return;
@@ -439,7 +505,7 @@ function addWord() {
 
 function deleteWord(index) {
   if (!confirm(`确定删除「${words[index].word}」吗？`)) return;
-  tombstones[words[index].word] = Date.now();
+  tombstones[words[index].word] = nowTs();
   saveTombstones();
   words.splice(index, 1);
   saveWords(words);
@@ -624,7 +690,7 @@ function importWords(e) {
       const rawData = JSON.parse(ev.target.result);
       const data = (Array.isArray(rawData) ? rawData : (Array.isArray(rawData.words) ? rawData.words : null));
       if (!data) throw new Error('格式错误');
-      const now = Date.now();
+      const now = nowTs();
       const items = data.filter(w => w && w.word).map(w => ({ ...normEntry(w), _u: now }));
       for (const item of items) delete tombstones[item.word];
       const mode = confirm('点击「确定」覆盖现有单词，点击「取消」合并（去重追加）');
@@ -655,13 +721,214 @@ function importWords(e) {
   e.target.value = '';
 }
 
-// ── 云同步：GitHub 仓库中的 vocab_data.json ──
+// ── 笔记数据层 ──
+const NOTES_KEY = 'vocab_notes';
+const NOTES_TOMB_KEY = 'vocab_notes_tombstones';
+
+function loadNotes() {
+  try { return JSON.parse(localStorage.getItem(NOTES_KEY)) || []; }
+  catch { return []; }
+}
+function saveNotes() {
+  localStorage.setItem(NOTES_KEY, JSON.stringify(notes));
+}
+function saveNotesTombstones() {
+  localStorage.setItem(NOTES_TOMB_KEY, JSON.stringify(notesTombstones));
+}
+function normNote(n) {
+  return {
+    title: String(n.title || '').trim(),
+    content: n.content || '',
+    done: !!n.done,
+    _u: Number(n._u) || 0,
+  };
+}
+
+let notes = loadNotes();
+let notesTombstones = (() => { try { return JSON.parse(localStorage.getItem(NOTES_TOMB_KEY)) || {}; } catch { return {}; } })();
+let detailTitle = null;
+let detailEditing = false;
+{
+  let changed = false;
+  for (let i = 0; i < notes.length; i++) {
+    if (!('done' in notes[i]) || !('_u' in notes[i])) { notes[i] = normNote(notes[i]); changed = true; }
+  }
+  if (changed) saveNotes();
+}
+
+// ── 笔记管理页 ──
+function addNote() {
+  const title = document.getElementById('note-title-input').value.trim();
+  const content = document.getElementById('note-content-input').value.trim();
+  if (!title) { alert('请输入标题！'); return; }
+  if (!content) { alert('请输入内容！'); return; }
+
+  const idx = notes.findIndex(n => n.title === title);
+  if (idx >= 0) {
+    if (!confirm(`笔记「${title}」已存在，是否更新？`)) return;
+    notes[idx] = { title, content, done: !!notes[idx].done, _u: nowTs() };
+  } else {
+    notes.push({ title, content, done: false, _u: nowTs() });
+  }
+
+  delete notesTombstones[title];
+  saveNotesTombstones();
+  saveNotes();
+  scheduleNotesSync();
+  document.getElementById('note-title-input').value = '';
+  document.getElementById('note-content-input').value = '';
+  document.getElementById('note-title-input').focus();
+  renderNoteList();
+}
+
+function deleteNote(index) {
+  const note = notes[index];
+  if (!confirm(`确定删除笔记「${note.title}」吗？`)) return;
+  notesTombstones[note.title] = nowTs();
+  saveNotesTombstones();
+  notes.splice(index, 1);
+  if (detailTitle === note.title) { detailTitle = null; detailEditing = false; }
+  saveNotes();
+  renderNoteList();
+  scheduleNotesSync();
+}
+
+function toggleNoteDone(index) {
+  const n = notes[index];
+  n.done = !n.done;
+  n._u = nowTs();
+  saveNotes();
+  renderNoteList();
+  scheduleNotesSync();
+}
+
+function openNoteDetail(index) {
+  const n = notes[index];
+  if (!n) return;
+  detailTitle = n.title;
+  detailEditing = false;
+  document.querySelectorAll('.tab-btn').forEach((b, i) => b.classList.toggle('active', TAB_ORDER[i] === 'notes'));
+  document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
+  document.getElementById('page-notedetail').classList.add('active');
+  renderNoteDetail();
+}
+
+function closeNoteDetail() {
+  detailTitle = null;
+  detailEditing = false;
+  switchTab('notes');
+}
+
+function renderNoteDetail() {
+  const note = notes.find(n => n.title === detailTitle);
+  if (!note) { detailTitle = null; detailEditing = false; return; }
+  document.getElementById('detail-title').textContent = note.title;
+  document.getElementById('detail-content').textContent = note.content;
+  const doneBtn = document.getElementById('detail-done-btn');
+  doneBtn.textContent = note.done ? '✅ 已学' : '○ 未学';
+  doneBtn.classList.toggle('btn-know', note.done);
+  doneBtn.classList.toggle('btn-outline', !note.done);
+  document.getElementById('note-detail-view').style.display = detailEditing ? 'none' : 'block';
+  document.getElementById('note-detail-edit').style.display = detailEditing ? 'block' : 'none';
+}
+
+function startEditNote() {
+  const note = notes.find(n => n.title === detailTitle);
+  if (!note) return;
+  detailEditing = true;
+  document.getElementById('detail-title-input').value = note.title;
+  document.getElementById('detail-content-input').value = note.content;
+  renderNoteDetail();
+  document.getElementById('detail-title-input').focus();
+}
+
+function cancelNoteEdit() {
+  detailEditing = false;
+  renderNoteDetail();
+}
+
+function saveNoteEdit() {
+  const note = notes.find(n => n.title === detailTitle);
+  if (!note) { closeNoteDetail(); return; }
+  const newTitle = document.getElementById('detail-title-input').value.trim();
+  const newContent = document.getElementById('detail-content-input').value.trim();
+  if (!newTitle) { alert('请输入标题！'); return; }
+  if (!newContent) { alert('请输入内容！'); return; }
+
+  if (newTitle !== note.title) {
+    if (notes.some(n => n.title === newTitle)) {
+      alert(`已有同名笔记「${newTitle}」，请换个标题`);
+      return;
+    }
+    notesTombstones[note.title] = nowTs();
+    delete notesTombstones[newTitle];
+    const idx = notes.findIndex(n => n.title === detailTitle);
+    notes[idx] = { title: newTitle, content: newContent, done: !!note.done, _u: nowTs() };
+  } else {
+    note.content = newContent;
+    note._u = nowTs();
+  }
+
+  detailTitle = newTitle;
+  detailEditing = false;
+  saveNotesTombstones();
+  saveNotes();
+  renderAllNotes();
+  scheduleNotesSync();
+}
+
+function toggleDetailDone() {
+  const note = notes.find(n => n.title === detailTitle);
+  if (!note) return;
+  note.done = !note.done;
+  note._u = nowTs();
+  saveNotes();
+  renderAllNotes();
+  scheduleNotesSync();
+}
+
+function renderAllNotes() {
+  renderNoteList();
+  if (detailTitle && document.getElementById('page-notedetail').classList.contains('active')) {
+    if (!notes.some(n => n.title === detailTitle)) {
+      detailTitle = null;
+      detailEditing = false;
+      switchTab('notes');
+    } else {
+      renderNoteDetail();
+    }
+  }
+}
+
+function renderNoteList() {
+  const list = document.getElementById('notes-list');
+  const hint = document.getElementById('notes-empty-hint');
+  const count = document.getElementById('notes-count');
+  const prog = document.getElementById('notes-progress');
+  const doneCount = notes.filter(n => n.done).length;
+  count.textContent = notes.length ? `(共 ${notes.length} 条)` : '';
+  prog.textContent = notes.length ? `📊 学习完成度：${doneCount}/${notes.length}（${Math.round(doneCount / notes.length * 100)}%）` : '';
+  list.innerHTML = '';
+  if (notes.length === 0) { hint.style.display = 'block'; return; }
+  hint.style.display = 'none';
+  notes.forEach((n, idx) => {
+    const li = document.createElement('li');
+    let preview = String(n.content || '').replace(/\s+/g, ' ');
+    if (preview.length > 18) preview = preview.slice(0, 18) + '…';
+    li.innerHTML = `<span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer" onclick="openNoteDetail(${idx})">
+      <span class="word-main">${esc(n.title)}</span>
+      <span class="word-sub">${esc(preview)}</span>
+    </span>
+    <button class="del-btn" style="color:${n.done ? '#34c759' : 'var(--sub)'}" onclick="toggleNoteDone(${idx})">${n.done ? '✅ 已学' : '○ 未学'}</button>
+    <button class="del-btn" onclick="deleteNote(${idx})">删除</button>`;
+    list.appendChild(li);
+  });
+}
+
+// ── 云同步：GitHub 仓库中的 vocab_data.json / notes_data.json ──
 const GH_REPO = 'panfudongit/vocab-app';
-const GH_FILE = 'vocab_data.json';
 const GH_BRANCH = 'main';
 const TOKEN_KEY = 'vocab_gh_token';
-let syncing = false;
-let syncTimer = null;
 
 function normEntry(w) {
   return {
@@ -679,14 +946,9 @@ function saveTombstones() {
 }
 function getToken() { return localStorage.getItem(TOKEN_KEY) || ''; }
 
-function setSyncStatus(msg) {
-  const el = document.getElementById('sync-status');
+function setSyncStatus(id, msg) {
+  const el = document.getElementById(id);
   if (el) el.textContent = msg;
-}
-
-function scheduleSync() {
-  clearTimeout(syncTimer);
-  syncTimer = setTimeout(syncNow, 1200);
 }
 
 function setToken() {
@@ -698,45 +960,48 @@ function setToken() {
   const t = v.trim();
   if (!t) {
     localStorage.removeItem(TOKEN_KEY);
-    setSyncStatus('已清除令牌：只能拉取，改动仅保存在本机');
+    setSyncStatus('sync-status', '已清除令牌：只能拉取，改动仅保存在本机');
+    setSyncStatus('notes-sync-status', '已清除令牌：只能拉取，改动仅保存在本机');
     return;
   }
   localStorage.setItem(TOKEN_KEY, t);
-  syncNow();
+  wordsSync.sync();
+  notesSync.sync();
 }
 
-function mergeStates(lw, ld, rw, rd) {
+function mergeStates(localItems, localDel, remoteItems, remoteDel, norm, keyOf) {
   const entries = new Map();
-  for (const w of [...rw, ...lw]) {
-    const e = normEntry(w);
-    if (!e.word) continue;
-    const cur = entries.get(e.word);
-    if (!cur || e._u > cur._u) entries.set(e.word, e);
+  for (const w of [...remoteItems, ...localItems]) {
+    const e = norm(w);
+    const k = keyOf(e);
+    if (!k) continue;
+    const cur = entries.get(k);
+    if (!cur || e._u > cur._u) entries.set(k, e);
   }
   const dels = {};
-  for (const src of [rd, ld]) {
+  for (const src of [remoteDel, localDel]) {
     for (const k in src) {
       const t = Number(src[k]) || 0;
       if (t > (dels[k] || 0)) dels[k] = t;
     }
   }
-  const outWords = [];
+  const outItems = [];
   const outDel = {};
-  for (const e of entries.values()) {
-    if ((dels[e.word] || 0) > e._u) outDel[e.word] = dels[e.word];
-    else outWords.push(e);
+  for (const [k, e] of entries) {
+    if ((dels[k] || 0) > e._u) outDel[k] = dels[k];
+    else outItems.push(e);
   }
-  return { words: outWords, deleted: outDel };
+  return { items: outItems, deleted: outDel };
 }
 
-function parseRemote(obj) {
-  if (Array.isArray(obj)) return { words: obj.map(normEntry), deleted: {} };
-  const words = obj && Array.isArray(obj.words) ? obj.words.map(normEntry) : [];
+function parseRemote(obj, norm, key) {
+  if (Array.isArray(obj)) return { items: obj.map(norm), deleted: {} };
+  const items = obj && Array.isArray(obj[key]) ? obj[key].map(norm) : [];
   const deleted = {};
   if (obj && obj.deleted && typeof obj.deleted === 'object') {
     for (const k in obj.deleted) deleted[k] = Number(obj.deleted[k]) || 0;
   }
-  return { words, deleted };
+  return { items, deleted };
 }
 
 function sortObj(o) {
@@ -765,87 +1030,138 @@ function ghHeaders() {
   return h;
 }
 
-async function remoteGet() {
-  const url = `https://api.github.com/repos/${GH_REPO}/contents/${GH_FILE}?ref=${GH_BRANCH}&t=${Date.now()}`;
-  try {
-    const res = await fetch(url, { headers: ghHeaders(), cache: 'no-store' });
-    if (res.status === 404) return { data: null, sha: null };
-    if (!res.ok) throw new Error('HTTP ' + res.status);
-    const json = await res.json();
-    return { data: JSON.parse(b64dec(json.content)), sha: json.sha };
-  } catch (e) {
-    const res2 = await fetch(`${GH_FILE}?t=${Date.now()}`, { cache: 'no-store' });
-    if (!res2.ok) throw e;
-    return { data: await res2.json(), sha: null };
+function createSync(cfg) {
+  let syncing = false;
+  let timer = null;
+
+  function schedule() {
+    clearTimeout(timer);
+    timer = setTimeout(sync, 1200);
   }
-}
 
-async function remotePut(file, sha) {
-  const body = {
-    message: 'Sync vocab data',
-    content: b64enc(JSON.stringify(file, null, 2)),
-    branch: GH_BRANCH,
-  };
-  if (sha) body.sha = sha;
-  const res = await fetch(`https://api.github.com/repos/${GH_REPO}/contents/${GH_FILE}`, {
-    method: 'PUT',
-    headers: { ...ghHeaders(), 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  });
-  return res;
-}
-
-async function syncNow() {
-  if (syncing) return;
-  syncing = true;
-  setSyncStatus('☁️ 同步中…');
-  try {
-    for (let attempt = 0; attempt < 3; attempt++) {
-      const { data, sha } = await remoteGet();
-      const remote = parseRemote(data);
-      const merged = mergeStates(words, tombstones, remote.words, remote.deleted);
-      words = merged.words;
-      tombstones = merged.deleted;
-      saveWords(words);
-      saveTombstones();
-      renderWordList();
-
-      const same = data &&
-        JSON.stringify(merged.words) === JSON.stringify(remote.words) &&
-        JSON.stringify(sortObj(merged.deleted)) === JSON.stringify(sortObj(remote.deleted));
-      if (same) {
-        setSyncStatus(`✅ 已同步 ${words.length} 个单词（${new Date().toLocaleTimeString()}）`);
-        syncing = false;
-        return;
-      }
-      if (!getToken()) {
-        setSyncStatus(`📱 本机 ${words.length} 个单词（未设令牌，改动仅保存在本机）`);
-        syncing = false;
-        return;
-      }
-      const payload = { v: 2, updatedAt: Date.now(), words: merged.words, deleted: merged.deleted };
-      const res = await remotePut(payload, sha);
-      if (res.ok) {
-        setSyncStatus(`✅ 已同步 ${words.length} 个单词（${new Date().toLocaleTimeString()}）`);
-        syncing = false;
-        return;
-      }
-      if (res.status !== 409 && res.status !== 422) {
-        throw new Error(res.status === 401 || res.status === 403 ? '令牌无效或无权限' : 'HTTP ' + res.status);
-      }
+  async function remoteGet() {
+    const url = `https://api.github.com/repos/${GH_REPO}/contents/${cfg.file}?ref=${GH_BRANCH}&t=${Date.now()}`;
+    try {
+      const res = await fetch(url, { headers: ghHeaders(), cache: 'no-store' });
+      if (res.status === 404) return { data: null, sha: null };
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const json = await res.json();
+      return { data: JSON.parse(b64dec(json.content)), sha: json.sha };
+    } catch (e) {
+      const res2 = await fetch(`${cfg.file}?t=${Date.now()}`, { cache: 'no-store' });
+      if (!res2.ok) throw e;
+      return { data: await res2.json(), sha: null };
     }
-    setSyncStatus('⚠️ 同步冲突，请稍后点「立即同步」重试');
-  } catch (e) {
-    setSyncStatus(`⚠️ 同步失败（已用本机数据）：${e.message || e}`);
   }
-  syncing = false;
+
+  async function remotePut(payload, sha) {
+    const body = {
+      message: cfg.commitMsg,
+      content: b64enc(JSON.stringify(payload, null, 2)),
+      branch: GH_BRANCH,
+    };
+    if (sha) body.sha = sha;
+    return fetch(`https://api.github.com/repos/${GH_REPO}/contents/${cfg.file}`, {
+      method: 'PUT',
+      headers: { ...ghHeaders(), 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+  }
+
+  async function sync() {
+    if (syncing) return;
+    syncing = true;
+    setSyncStatus(cfg.statusId, '☁️ 同步中…');
+    try {
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const { data, sha } = await remoteGet();
+        const remote = parseRemote(data, cfg.norm, cfg.key);
+        const merged = mergeStates(cfg.getItems(), cfg.getDeleted(), remote.items, remote.deleted, cfg.norm, cfg.keyOf);
+        for (const it of merged.items) lastTs = Math.max(lastTs, it._u || 0);
+        for (const k in merged.deleted) lastTs = Math.max(lastTs, merged.deleted[k] || 0);
+        cfg.setItems(merged.items);
+        cfg.setDeleted(merged.deleted);
+        cfg.saveLocal();
+        cfg.render();
+
+        const same = data &&
+          JSON.stringify(merged.items) === JSON.stringify(remote.items) &&
+          JSON.stringify(sortObj(merged.deleted)) === JSON.stringify(sortObj(remote.deleted));
+        if (same) {
+          setSyncStatus(cfg.statusId, `✅ 已同步 ${merged.items.length} ${cfg.unit}（${new Date().toLocaleTimeString()}）`);
+          syncing = false;
+          return;
+        }
+        if (!getToken()) {
+          setSyncStatus(cfg.statusId, `📱 本机 ${merged.items.length} ${cfg.unit}（未设令牌，改动仅保存在本机）`);
+          syncing = false;
+          return;
+        }
+        const payload = { v: 2, updatedAt: Date.now(), [cfg.key]: merged.items, deleted: merged.deleted };
+        const res = await remotePut(payload, sha);
+        if (res.ok) {
+          setSyncStatus(cfg.statusId, `✅ 已同步 ${merged.items.length} ${cfg.unit}（${new Date().toLocaleTimeString()}）`);
+          syncing = false;
+          return;
+        }
+        if (res.status !== 409 && res.status !== 422) {
+          throw new Error(res.status === 401 || res.status === 403 ? '令牌无效或无权限' : 'HTTP ' + res.status);
+        }
+      }
+      setSyncStatus(cfg.statusId, '⚠️ 同步冲突，请稍后点「立即同步」重试');
+    } catch (e) {
+      setSyncStatus(cfg.statusId, `⚠️ 同步失败（已用本机数据）：${e.message || e}`);
+    }
+    syncing = false;
+  }
+
+  return { sync, schedule };
 }
+
+const wordsSync = createSync({
+  file: 'vocab_data.json',
+  key: 'words',
+  unit: '个单词',
+  statusId: 'sync-status',
+  commitMsg: 'Sync vocab data',
+  norm: normEntry,
+  keyOf: e => e.word,
+  getItems: () => words,
+  setItems: v => { words = v; },
+  getDeleted: () => tombstones,
+  setDeleted: v => { tombstones = v; },
+  saveLocal: () => { saveWords(words); saveTombstones(); },
+  render: renderWordList,
+});
+
+const notesSync = createSync({
+  file: 'notes_data.json',
+  key: 'notes',
+  unit: '条笔记',
+  statusId: 'notes-sync-status',
+  commitMsg: 'Sync notes data',
+  norm: normNote,
+  keyOf: e => e.title,
+  getItems: () => notes,
+  setItems: v => { notes = v; },
+  getDeleted: () => notesTombstones,
+  setDeleted: v => { notesTombstones = v; },
+  saveLocal: () => { saveNotes(); saveNotesTombstones(); },
+  render: renderAllNotes,
+});
+
+function syncNow() { wordsSync.sync(); }
+function syncNowNotes() { notesSync.sync(); }
+function scheduleSync() { wordsSync.schedule(); }
+function scheduleNotesSync() { notesSync.schedule(); }
 
 // ── 初始渲染 ──
 renderWordList();
-syncNow();
-window.addEventListener('online', syncNow);
-document.addEventListener('visibilitychange', function () { if (!document.hidden) syncNow(); });
+renderNoteList();
+wordsSync.sync();
+notesSync.sync();
+window.addEventListener('online', function () { wordsSync.sync(); notesSync.sync(); });
+document.addEventListener('visibilitychange', function () { if (!document.hidden) { wordsSync.sync(); notesSync.sync(); } });
 
 // ── 键盘 ──
 document.getElementById('word-input').addEventListener('keydown', function(e) {
@@ -853,6 +1169,12 @@ document.getElementById('word-input').addEventListener('keydown', function(e) {
 });
 document.getElementById('note-input').addEventListener('keydown', function(e) {
   if (e.key === 'Enter' && e.ctrlKey) { e.preventDefault(); addWord(); }
+});
+document.getElementById('note-title-input').addEventListener('keydown', function(e) {
+  if (e.key === 'Enter') { e.preventDefault(); document.getElementById('note-content-input').focus(); }
+});
+document.getElementById('note-content-input').addEventListener('keydown', function(e) {
+  if (e.key === 'Enter' && e.ctrlKey) { e.preventDefault(); addNote(); }
 });
 </script>
 

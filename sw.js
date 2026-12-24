@@ -1,6 +1,6 @@
 // 单词记忆助手 Service Worker —— 离线缓存
 // 仅 HTTPS / localhost 启用；子路径（如 /vocab/）和根路径都适用。
-const CACHE = 'vocab-app-v3';
+const CACHE = 'vocab-app-v4';
 const ASSETS = ['./', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', e => {
@@ -27,7 +27,7 @@ self.addEventListener('fetch', e => {
   if (e.request.method !== 'GET') return;
   const url = new URL(e.request.url);
   if (url.origin !== self.location.origin) return;          // 跨域（GitHub API）直接走网络
-  if (url.pathname.endsWith('/vocab_data.json')) return;    // 数据文件不缓存
+  if (url.pathname.endsWith('_data.json')) return;          // 数据文件不缓存
 
   // 页面：网络优先，但最多等 3 秒；超时/断网立即用缓存，保证随时能打开
   if (e.request.mode === 'navigate') {
